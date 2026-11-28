@@ -1,71 +1,72 @@
-# Segmentação de Imagens Baseada em Grafos
-Projeto desenvolvido para a disciplina de Teoria de Grafos e Computabilidade, com o objetivo de implementar e analisar algoritmos de segmentação de imagens baseados em Grafos, Árvores Geradoras Mínimas (MST) e Caminho Mínimo, aplicados a imagens em tons de cinza e coloridas.
+# Segmentacao de Imagens Baseada em Grafos
 
+Implementacao em C++17 de tres metodologias de segmentacao de imagens baseadas em grafos para imagens em tons de cinza (1 canal) e coloridas RGB (3 canais):
 
-## Como Compilar e Executar
+1. **Felzenszwalb & Huttenlocher (2004)**: particionamento guloso via MST e criterio adaptativo de heterogeneidade interna (`k`, `min_size`, `sigma`).
+2. **Cousty et al. (2018)**: segmentacao hierarquica via MST, zonas quase-planas (Binary Partition Tree), corte em nivel `lambda` ou por numero exato de regioes `K`, e mapa de saliencia via LCA com Binary Lifting.
+3. **Falcao, Stolfi & Lotufo (2004)**: Transformada Imagem-Floresta (IFT) por caminho minimo sobre o gradiente morfologico da imagem.
 
-### Compilação
+## Estrutura do Projeto
 
-Para compilar o projeto, execute:
+```text
+.
+├── data/                   # Conjunto de imagens de entrada (cinza e RGB)
+├── include/
+│   ├── image/              # ImageBuffer, MorphologicalGradient
+│   ├── graph/              # DisjointSets, PixelGraph, PartitionTree
+│   └── methods/            # SegmentationTypes, Felzenszwalb, Cousty, ForestingTransform
+├── src/
+│   ├── app/main.cpp        # Interface interativa e CLI
+│   ├── image/              # I/O de imagem, BT.601, gradiente e marcadores
+│   ├── graph/              # Union-Find, grafo de pixels, Kruskal, BPT e saliencia
+│   └── methods/            # Implementacao dos tres algoritmos
+├── third_party/stb/        # stb_image.h e stb_image_write.h
+└── Makefile
+```
+
+## Compilacao e Execucao
+
+### Fluxo Rapido
 
 ```bash
+# Compilar o projeto (gera build/segmentador)
 make
-```
 
-ou
-
-```bash
-make all
-```
-
-Durante a compilação:
-
-1. A pasta `build` será criada automaticamente caso não exista.
-2. Os arquivos `.cpp` serão compilados para arquivos objeto (`.o`).
-3. O executável final será gerado na pasta `build`.
-
-
----
-
-### Execução
-
-Após a compilação, execute:
-
-```bash
+# Compilar e executar o menu interativo
 make run
-```
 
-ou diretamente:
-
-```bash
-./build/programa
-```
-
-
----
-
-### Limpeza dos Arquivos Gerados
-
-Para remover todos os arquivos produzidos durante a compilação:
-
-```bash
+# Remover arquivos gerados na pasta build/
 make clean
 ```
 
-Este comando remove completamente a pasta `build` e todos os arquivos gerados.
-
-
----
-
-### Fluxo de Uso Recomendado
+### Compilar
 
 ```bash
-# Compilar o projeto
 make
+```
 
-# Executar o programa
+O executavel sera gerado em `build/segmentador`.
+
+### Modo Interativo
+
+```bash
 make run
+```
 
-# Limpar arquivos gerados
+ou diretamente `./build/segmentador`. Os arquivos gerados sao salvos na pasta `output/` como `<prefixo>_seg.png` (e `<prefixo>_sal.png` quando aplicavel).
+
+### Modo Linha de Comando (CLI)
+
+```bash
+./build/segmentador --help
+./build/segmentador --image data/objects_rgb.png --method felzenszwalb --param 300 --conn 8 --prefix obj_fz
+./build/segmentador --image data/objects_rgb.png --method cousty --param 30 --conn 8 --prefix obj_cousty
+./build/segmentador --image data/objects_rgb.png --method cousty --segments 12 --conn 8 --prefix obj_k12
+./build/segmentador --image data/cat_rgb.png --method ift --conn 4 --gray --prefix cat_ift_gray
+```
+
+### Limpeza
+
+```bash
 make clean
 ```
