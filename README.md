@@ -59,10 +59,10 @@ ou diretamente `./build/segmentador`. Os arquivos gerados sao salvos na pasta `o
 
 ```bash
 ./build/segmentador --help
-./build/segmentador --image data/objects_rgb.png --method felzenszwalb --param 300 --conn 8 --prefix obj_fz
-./build/segmentador --image data/objects_rgb.png --method cousty --param 30 --conn 8 --prefix obj_cousty
+./build/segmentador --image data/objects_rgb.png --method felzenszwalb --param 300 --sigma 0.8 --min-size 150 --conn 8 --prefix obj_fz
+./build/segmentador --image data/objects_rgb.png --method cousty --param 6 --conn 8 --prefix obj_cousty
 ./build/segmentador --image data/objects_rgb.png --method cousty --segments 12 --conn 8 --prefix obj_k12
-./build/segmentador --image data/cat_rgb.png --method ift --conn 4 --gray --prefix cat_ift_gray
+./build/segmentador --image data/cat_rgb.png --method ift --min-region 5 --conn 4 --gray --prefix cat_ift_gray
 ```
 
 ### Limpeza

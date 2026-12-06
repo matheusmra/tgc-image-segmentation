@@ -3,7 +3,6 @@
 
 #include "image/ImageBuffer.hpp"
 
-#include <utility>
 #include <vector>
 
 /**
@@ -51,8 +50,7 @@ public:
     int width;        ///< Largura da imagem associada.
     int height;       ///< Altura da imagem associada.
 
-    std::vector<Edge> edges;                              ///< Lista unica de arestas.
-    std::vector<std::vector<std::pair<int, double>>> adj; ///< Lista de adjacencia simetrica.
+    std::vector<Edge> edges; ///< Lista unica de arestas (sem duplicacao u-v / v-u).
 
     /** @brief Construtor padrao (grafo vazio). */
     ImageGraph();
@@ -64,6 +62,23 @@ public:
      * @throws std::invalid_argument Se a imagem nao tiver 1 ou 3 canais.
      */
     ImageGraph(const Image& image, Connectivity conn);
+
+    /**
+     * @brief Constroi o grafo a partir de intensidades em ponto flutuante.
+     *
+     * Utilizado quando a imagem passa por pre-processamento (ex.: suavizacao
+     * gaussiana) e nao deve ser re-quantizada para 8 bits antes do calculo
+     * dos pesos das arestas.
+     *
+     * @param values Intensidades intercaladas: values[(y * width + x) * channels + c].
+     * @param width Largura da imagem.
+     * @param height Altura da imagem.
+     * @param channels Numero de canais (1 ou 3).
+     * @param conn Conectividade (FOUR ou EIGHT).
+     * @throws std::invalid_argument Se channels nao for 1 ou 3 ou o tamanho for inconsistente.
+     */
+    ImageGraph(const std::vector<float>& values, int width, int height,
+               int channels, Connectivity conn);
 
     /**
      * @brief Converte coordenadas (x, y) no identificador linear do vertice.
@@ -85,24 +100,15 @@ public:
     void sort_edges();
 
 private:
-    /** @brief Registra uma aresta nao-direcionada na lista global e na adjacencia. */
-    void add_edge(int u, int v, double weight);
-
     /**
-     * @brief Calcula o peso da aresta entre os pixels (x1, y1) e (x2, y2).
+     * @brief Gera todas as arestas da grade com peso de dissimilaridade.
      *
-     * Combina diferenca direta de cor/intensidade com o gradiente local maximo:
-     * peso = min(255.0, 1.8 * dist(p1, p2) + 0.7 * max(grad(p1), grad(p2))).
-     *
-     * @param image Imagem de referencia.
-     * @param x1 Coluna do primeiro pixel.
-     * @param y1 Linha do primeiro pixel.
-     * @param x2 Coluna do segundo pixel.
-     * @param y2 Linha do segundo pixel.
-     * @return Peso no intervalo [0.0, 255.0].
+     * O peso segue a definicao dos artigos de Felzenszwalb-Huttenlocher (2004)
+     * e Cousty et al. (2018): w(p, q) = |I(p) - I(q)| em niveis de cinza e
+     * w(p, q) = ||I(p) - I(q)||_2 (distancia Euclidiana) em imagens RGB.
+     * Assim, os pesos variam em [0, 255] (cinza) ou [0, 255 * sqrt(3)] (RGB).
      */
-    static double compute_weight(const Image& image, int x1, int y1,
-                                 int x2, int y2);
+    void build_edges(const std::vector<float>& values, int channels, Connectivity conn);
 };
 
 /**

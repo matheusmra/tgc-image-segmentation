@@ -10,8 +10,9 @@
  * @brief Parametros da Transformada Imagem-Floresta (IFT) baseada em gradiente.
  */
 struct IFTParams {
-    int connectivity = 4;  ///< Relacao de adjacencia do grafo (4 ou 8 vizinhos).
-    bool auto_seeds = true;///< Se true, filtra marcadores por area minima; se false, usa todos os minimos regionais.
+    int connectivity = 4;    ///< Relacao de adjacencia do grafo (4 ou 8 vizinhos).
+    bool auto_seeds = true;  ///< Se true, filtra marcadores por area minima; se false, usa todos os minimos regionais.
+    int min_region_size = 5; ///< Area minima (pixels) de um minimo regional para virar semente.
 };
 
 /**

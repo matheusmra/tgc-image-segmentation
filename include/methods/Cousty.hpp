@@ -8,7 +8,7 @@
  * @brief Parametros do pipeline hierarquico de Cousty et al. (2018).
  */
 struct CoustyParams {
-    double lambda = 30.0;         ///< Nivel de corte na hierarquia (faixa de pesos 0.0 a 255.0).
+    double lambda = 30.0;         ///< Nivel de corte na hierarquia (pesos em [0, 255] cinza ou [0, 441] RGB).
     int connectivity = 8;         ///< Conectividade do grafo (4 ou 8 vizinhos).
     bool compute_saliency = true; ///< Indica se o mapa de saliencia ultrametrico deve ser gerado.
     bool verbose = true;          ///< Controla impressao de estatisticas da MST e execucao.

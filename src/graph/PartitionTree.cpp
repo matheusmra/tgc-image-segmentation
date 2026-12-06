@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 HierarchicalSegmentation::HierarchicalSegmentation() = default;
@@ -32,7 +33,7 @@ void HierarchicalSegmentation::build_from_mst(std::vector<Edge> mst_edges,
     num_leaves_ = num_vertices;
     const int n = num_vertices;
     mst_edges_ = std::move(mst_edges);
-    std::sort(mst_edges_.begin(), mst_edges_.end());
+    std::stable_sort(mst_edges_.begin(), mst_edges_.end());
 
     // Uma BPT sobre n pixels possui n folhas e ate n - 1 nos internos
     nodes.clear();

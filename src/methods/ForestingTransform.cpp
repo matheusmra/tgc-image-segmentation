@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <limits>
 #include <queue>
 #include <stdexcept>
@@ -20,11 +21,22 @@ enum class NodeState {
 
 /** @brief Entrada na fila de prioridade minima (min-heap) da IFT. */
 struct QueueNode {
-    double cost; ///< Custo acumulado do caminho ate o vertice.
-    int node;    ///< Identificador linear do vertice (pixel).
+    double cost;        ///< Custo acumulado do caminho ate o vertice.
+    unsigned long seq;  ///< Ordem de insercao, usada no desempate FIFO.
+    int node;           ///< Identificador linear do vertice (pixel).
 
+    /**
+     * @brief Ordena por custo e, em caso de empate, pela ordem de insercao.
+     *
+     * Falcao et al. (2004) resolvem empates na fila com politica FIFO: entre
+     * vertices de mesmo custo, sai primeiro o que entrou primeiro. Isso faz
+     * as frentes de propagacao avancarem de forma equilibrada pelos platos.
+     */
     bool operator>(const QueueNode& other) const {
-        return cost > other.cost;
+        if (cost != other.cost) {
+            return cost > other.cost;
+        }
+        return seq > other.seq;
     }
 };
 
@@ -53,7 +65,9 @@ std::vector<int> normalize_seed_labels(const std::vector<int>& input,
  * @brief Nucleo da Image Foresting Transform (algoritmo tipo Dijkstra com f_max).
  *
  * A partir das sementes com custo 0, propaga o rotulo ao longo de caminhos de
- * menor custo maximo: custo(v) = max(custo(u), max(grad(u), grad(v))).
+ * menor custo maximo, com peso de arco w(s, t) = G(t) (valor do gradiente no
+ * vertice de destino), conforme a transformada de watershed por marcadores
+ * descrita por Falcao et al. (2004): custo(t) = max(custo(s), G(t)).
  */
 SegmentationResult run_ift_with_gradient(
     const Image& gradient,
@@ -69,7 +83,7 @@ SegmentationResult run_ift_with_gradient(
 
     // Caso nao haja sementes explicitas, utiliza todos os minimos regionais do gradiente
     const std::vector<int> seeds =
-        seed_labels.empty() ? find_regional_minima(gradient) : seed_labels;
+        seed_labels.empty() ? find_regional_minima(gradient, connectivity) : seed_labels;
     std::vector<int> normalized = normalize_seed_labels(seeds, width, height);
 
     std::priority_queue<QueueNode, std::vector<QueueNode>, std::greater<QueueNode>> pq;
@@ -77,12 +91,14 @@ SegmentationResult run_ift_with_gradient(
                              std::numeric_limits<double>::infinity());
     std::vector<int> labels(static_cast<size_t>(n_pixels), -1);
 
+    unsigned long next_seq = 0;
+
     // Inicializa todas as sementes com custo de caminho zero
     for (int i = 0; i < n_pixels; ++i) {
         if (normalized[i] >= 0) {
             labels[i] = normalized[i];
             cost[i] = 0.0;
-            pq.push({0.0, i});
+            pq.push({0.0, next_seq++, i});
         }
     }
 
@@ -101,7 +117,6 @@ SegmentationResult run_ift_with_gradient(
 
         const int ux = u % width;
         const int uy = u / width;
-        const double grad_u = static_cast<double>(gradient.at(ux, uy, 0));
 
         for (int i = 0; i < neighbor_count; ++i) {
             const int nx = ux + dx[i];
@@ -111,14 +126,14 @@ SegmentationResult run_ift_with_gradient(
             const int v = ny * width + nx;
             if (state[v] == NodeState::SETTLED) continue;
 
-            // Peso da aresta e o maior gradiente entre os pixels extremos
-            const double w = std::max(grad_u, static_cast<double>(gradient.at(nx, ny, 0)));
+            // Peso do arco (u, v) e o gradiente no vertice de destino: w(u, v) = G(v)
+            const double w = static_cast<double>(gradient.at(nx, ny, 0));
             const double new_cost = std::max(cost[u], w);
 
             if (new_cost < cost[v]) {
                 cost[v] = new_cost;
                 labels[v] = labels[u];
-                pq.push({new_cost, v});
+                pq.push({new_cost, next_seq++, v});
             }
         }
     }
@@ -164,10 +179,17 @@ SegmentationResult ift_segment(const Image& image, const IFTParams& params) {
     }
 
     MarkerParams mp;
-    mp.min_region_size = 5;
-    mp.gradient_threshold = 60;
+    mp.min_region_size = params.min_region_size;
+    mp.connectivity = params.connectivity;
 
     std::vector<int> seeds = generate_markers_from_gradient(gradient, mp);
+
+    // Se o filtro de area descartar todos os minimos, recorre a todos os minimos regionais
+    const bool has_seed = std::any_of(seeds.begin(), seeds.end(),
+                                      [](int s) { return s >= 0; });
+    if (!has_seed) {
+        seeds.clear();
+    }
     return run_ift_with_gradient(gradient, seeds, params.connectivity, t_start);
 }
 

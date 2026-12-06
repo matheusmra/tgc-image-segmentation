@@ -46,7 +46,8 @@ struct AppConfig {
     bool convert_to_gray = false;
     bool compute_saliency = true;
     int fz_min_size = 50;
-    double fz_sigma = 0.5;
+    double fz_sigma = 0.8;
+    int ift_min_region = 5;
     std::string output_prefix = "resultado";
     std::string out_dir = "output";
 };
@@ -143,10 +144,9 @@ bool method_uses_scale_param(SegmentationMethod method) {
            method == SegmentationMethod::COUSTY_HIERARCHICAL;
 }
 
-/** @brief Indica se o metodo selecionado gera mapa de saliencia. */
+/** @brief Indica se o metodo selecionado gera mapa de saliencia (apenas a hierarquia de Cousty). */
 bool method_produces_saliency(SegmentationMethod method) {
-    return method == SegmentationMethod::FELZENSZWALB_MST ||
-           method == SegmentationMethod::COUSTY_HIERARCHICAL;
+    return method == SegmentationMethod::COUSTY_HIERARCHICAL;
 }
 
 /** @brief Retorna o valor padrao de escala recomendado para cada metodo. */
@@ -190,7 +190,6 @@ SegmentationResult dispatch_method(const Image& image,
             p.min_size = cfg.fz_min_size;
             p.connectivity = cfg.connectivity;
             p.sigma = cfg.fz_sigma;
-            p.compute_saliency = cfg.compute_saliency;
             return felzenszwalb_segment(image, p);
         }
         case SegmentationMethod::COUSTY_HIERARCHICAL: {
@@ -205,6 +204,7 @@ SegmentationResult dispatch_method(const Image& image,
             IFTParams p;
             p.connectivity = cfg.connectivity;
             p.auto_seeds = true;
+            p.min_region_size = cfg.ift_min_region;
             return ift_segment(image, p);
         }
     }
@@ -341,12 +341,12 @@ void prompt_scale(AppConfig& cfg) {
                   << "  [6] Executar varredura multi-escala (sweep)\n"
                   << "Opcao [2]: ";
     } else {
-        std::cout << "\n[4/6] Corte da Hierarquia Cousty (pesos das arestas na faixa 0.0 a 255.0)\n"
+        std::cout << "\n[4/6] Corte da Hierarquia Cousty (pesos: 0 a 255 em cinza, 0 a 441 em RGB)\n"
                   << "  [1] lambda = 10.0  (particao refinada)\n"
                   << "  [2] lambda = 30.0  (equilibrado - padrao)\n"
                   << "  [3] lambda = 50.0  (regioes amplas)\n"
                   << "  [4] lambda = 100.0 (poucas regioes)\n"
-                  << "  [5] Informar lambda personalizado (0.0 a 255.0)\n"
+                  << "  [5] Informar lambda personalizado (>= 0.0)\n"
                   << "  [6] Executar varredura multi-escala (sweep)\n"
                   << "  [7] Definir quantidade exata de regioes (K segmentos)\n"
                   << "Opcao [2]: ";
@@ -390,7 +390,7 @@ void prompt_scale(AppConfig& cfg) {
 
     if (line == "5") {
         std::cout << (cfg.method == SegmentationMethod::COUSTY_HIERARCHICAL
-                          ? "Valor de lambda (0.0 a 255.0): "
+                          ? "Valor de lambda (>= 0.0): "
                           : "Valor de k (> 0): ");
         std::string val_line;
         if (!read_trimmed_line(val_line)) return;
@@ -461,13 +461,14 @@ void print_usage(const char* prog) {
               << "Opcoes:\n"
               << "  --image <arquivo>          Caminho da imagem de entrada\n"
               << "  --method <nome>            felzenszwalb (padrao), cousty ou ift (alias: --algo)\n"
-              << "  --param <valor|sweep>      Escala k (Felzenszwalb) ou lambda em [0.0, 255.0] (Cousty), ou 'sweep'\n"
+              << "  --param <valor|sweep>      Escala k (Felzenszwalb) ou lambda >= 0 (Cousty), ou 'sweep'\n"
               << "  --segments <K>             Corta a hierarquia Cousty para exatamente K regioes (K >= 1)\n"
               << "  --conn <4|8>               Adjacencia do grafo (padrao: 8)\n"
               << "  --gray                     Converte entrada RGB para tons de cinza (BT.601)\n"
               << "  --min-size <N>             Componente minimo no Felzenszwalb (padrao: 50)\n"
-              << "  --sigma <S>                Suavizacao gaussiana no Felzenszwalb (padrao: 0.5)\n"
-              << "  --no-saliency              Desabilita geracao do mapa de saliencia\n"
+              << "  --sigma <S>                Suavizacao gaussiana no Felzenszwalb (padrao: 0.8)\n"
+              << "  --min-region <N>           Area minima dos marcadores da IFT (padrao: 5)\n"
+              << "  --no-saliency              Desabilita o mapa de saliencia (Cousty)\n"
               << "  --prefix <nome>            Prefixo dos arquivos gerados (padrao: resultado)\n"
               << "  --out-dir <pasta>          Diretorio de saida (padrao: output)\n"
               << "  -h, --help                 Mostra esta ajuda\n";
@@ -534,8 +535,19 @@ void parse_cli_args(int argc, char* argv[], AppConfig& cfg, bool& show_help) {
             cfg.convert_to_gray = true;
         } else if (arg == "--min-size") {
             cfg.fz_min_size = std::stoi(next_val(arg));
+            if (cfg.fz_min_size < 1) {
+                throw std::invalid_argument("--min-size deve ser >= 1");
+            }
         } else if (arg == "--sigma") {
             cfg.fz_sigma = std::stod(next_val(arg));
+            if (cfg.fz_sigma < 0.0) {
+                throw std::invalid_argument("--sigma nao pode ser negativo");
+            }
+        } else if (arg == "--min-region") {
+            cfg.ift_min_region = std::stoi(next_val(arg));
+            if (cfg.ift_min_region < 1) {
+                throw std::invalid_argument("--min-region deve ser >= 1");
+            }
         } else if (arg == "--no-saliency") {
             saliency_disabled = true;
         } else if (arg == "--prefix") {
@@ -656,7 +668,12 @@ int main(int argc, char* argv[]) {
 
         std::cout << "Entrada: " << cfg.input_path << " (" << image.width << "x"
                   << image.height << ", " << image.channels << " ch)\n";
-        return run_pipeline(image, cfg);
+        try {
+            return run_pipeline(image, cfg);
+        } catch (const std::exception& e) {
+            std::cerr << "Erro durante a segmentacao: " << e.what() << std::endl;
+            return 1;
+        }
     }
 
     print_header();
@@ -720,5 +737,10 @@ int main(int argc, char* argv[]) {
     std::string pause_line;
     std::getline(std::cin, pause_line);
 
-    return run_pipeline(image, cfg);
+    try {
+        return run_pipeline(image, cfg);
+    } catch (const std::exception& e) {
+        std::cerr << "Erro durante a segmentacao: " << e.what() << std::endl;
+        return 1;
+    }
 }

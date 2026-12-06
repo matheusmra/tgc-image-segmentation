@@ -18,9 +18,8 @@ struct RegionalMinimum {
  * @brief Parametros para filtragem e selecao automatica de marcadores (sementes) para a IFT.
  */
 struct MarkerParams {
-    int gaussian_radius = 2;     ///< Raio opcional de suavizacao.
-    int min_region_size = 10;    ///< Area minima em pixels para reter um minimo regional.
-    int gradient_threshold = 20; ///< Limiar auxiliar para intensidade maxima do minimo.
+    int min_region_size = 5; ///< Area minima em pixels para reter um minimo regional como semente.
+    int connectivity = 8;    ///< Adjacencia (4 ou 8) usada para definir platos e minimos regionais.
 };
 
 /**
@@ -36,23 +35,28 @@ struct MarkerParams {
 Image compute_gradient(const Image& image);
 
 /**
- * @brief Extrai todos os minimos regionais de um mapa de gradiente em 8-vizinhanca.
+ * @brief Extrai todos os minimos regionais de um mapa de gradiente.
  *
  * Um plato conexo de mesma intensidade e considerado minimo regional quando
- * nenhum pixel vizinho externo possui valor estritamente menor.
+ * nenhum pixel vizinho externo possui valor estritamente menor. Platos e
+ * vizinhancas seguem a mesma relacao de adjacencia do grafo da IFT.
  *
  * @param gradient Imagem de gradiente de 1 canal.
+ * @param connectivity Adjacencia (4 ou 8).
  * @return Vetor com todos os minimos regionais detectados.
  * @throws std::runtime_error Se o gradiente nao tiver 1 canal.
+ * @throws std::invalid_argument Se connectivity nao for 4 nem 8.
  */
-std::vector<RegionalMinimum> extract_regional_minima(const Image& gradient);
+std::vector<RegionalMinimum> extract_regional_minima(const Image& gradient,
+                                                    int connectivity = 8);
 
 /**
  * @brief Gera um mapa de rotulos contendo os minimos regionais de um gradiente.
  * @param gradient Imagem de gradiente de 1 canal.
+ * @param connectivity Adjacencia (4 ou 8).
  * @return Vetor de tamanho width * height com o id do minimo (>= 0) ou -1 fora de minimos.
  */
-std::vector<int> find_regional_minima(const Image& gradient);
+std::vector<int> find_regional_minima(const Image& gradient, int connectivity = 8);
 
 /**
  * @brief Gera marcadores filtrados a partir de um gradiente ja computado.

@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <queue>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -58,12 +60,20 @@ Image compute_gradient(const Image& image) {
 }
 
 /**
- * @brief Detecta platos de minimo regional por busca em largura (BFS) em 8-vizinhanca.
+ * @brief Detecta platos de minimo regional por busca em largura (BFS) na adjacencia escolhida.
  */
-std::vector<RegionalMinimum> extract_regional_minima(const Image& gradient) {
+std::vector<RegionalMinimum> extract_regional_minima(const Image& gradient,
+                                                    int connectivity) {
     if (gradient.channels != 1) {
         throw std::runtime_error("extract_regional_minima requer 1 canal");
     }
+    if (connectivity != 4 && connectivity != 8) {
+        throw std::invalid_argument("extract_regional_minima: connectivity deve ser 4 ou 8");
+    }
+
+    static constexpr int dxs[8] = {1, -1, 0, 0, 1, -1, 1, -1};
+    static constexpr int dys[8] = {0, 0, 1, -1, 1, 1, -1, -1};
+    const int neighbor_count = connectivity;
 
     const int w = gradient.width;
     const int h = gradient.height;
@@ -96,25 +106,22 @@ std::vector<RegionalMinimum> extract_regional_minima(const Image& gradient) {
                 int cx = cur % w;
                 int cy = cur / w;
 
-                for (int dy = -1; dy <= 1; ++dy) {
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        if (dx == 0 && dy == 0) continue;
-                        int nx = cx + dx;
-                        int ny = cy + dy;
-                        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                for (int k = 0; k < neighbor_count; ++k) {
+                    const int nx = cx + dxs[k];
+                    const int ny = cy + dys[k];
+                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
 
-                        int nidx = id(nx, ny);
-                        int nval = gradient.at(nx, ny, 0);
+                    const int nidx = id(nx, ny);
+                    const int nval = gradient.at(nx, ny, 0);
 
-                        if (nval == val) {
-                            if (!visited[nidx]) {
-                                visited[nidx] = 1;
-                                q.push(nidx);
-                                comp.push_back(nidx);
-                            }
-                        } else if (nval <= val) {
-                            is_min = false;
+                    if (nval == val) {
+                        if (!visited[nidx]) {
+                            visited[nidx] = 1;
+                            q.push(nidx);
+                            comp.push_back(nidx);
                         }
+                    } else if (nval < val) {
+                        is_min = false;
                     }
                 }
             }
@@ -135,8 +142,8 @@ std::vector<RegionalMinimum> extract_regional_minima(const Image& gradient) {
 /**
  * @brief Converte a lista de minimos regionais em um vetor de rotulos por pixel.
  */
-std::vector<int> find_regional_minima(const Image& gradient) {
-    auto minima = extract_regional_minima(gradient);
+std::vector<int> find_regional_minima(const Image& gradient, int connectivity) {
+    auto minima = extract_regional_minima(gradient, connectivity);
     std::vector<int> labels(
         static_cast<size_t>(gradient.width) * gradient.height, -1);
 
@@ -153,7 +160,7 @@ std::vector<int> find_regional_minima(const Image& gradient) {
  */
 std::vector<int> generate_markers_from_gradient(const Image& gradient,
                                                 const MarkerParams& params) {
-    auto minima = extract_regional_minima(gradient);
+    auto minima = extract_regional_minima(gradient, params.connectivity);
     std::vector<int> labels(
         static_cast<size_t>(gradient.width) * gradient.height, -1);
 

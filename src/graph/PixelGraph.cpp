@@ -2,79 +2,21 @@
 #include "graph/DisjointSets.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstdlib>
+#include <cstddef>
 #include <stdexcept>
-
-namespace {
-
-/**
- * @brief Calcula a maior diferenca absoluta de intensidade em 4-vizinhanca (cinza).
- */
-double compute_gray_gradient(const Image& image, int x, int y) {
-    int center = image.at(x, y, 0);
-    int left = (x > 0) ? image.at(x - 1, y, 0) : center;
-    int right = (x + 1 < image.width) ? image.at(x + 1, y, 0) : center;
-    int up = (y > 0) ? image.at(x, y - 1, 0) : center;
-    int down = (y + 1 < image.height) ? image.at(x, y + 1, 0) : center;
-
-    return std::max({
-        std::abs(center - left),
-        std::abs(center - right),
-        std::abs(center - up),
-        std::abs(center - down)
-    });
-}
-
-/**
- * @brief Calcula o gradiente vetorial euclidiano em 4-vizinhanca para imagens RGB.
- */
-double compute_rgb_gradient(const Image& image, int x, int y) {
-    const int channels = std::min(image.channels, 3);
-    std::array<double, 3> center = {
-        static_cast<double>(image.at(x, y, 0)),
-        static_cast<double>(image.at(x, y, 1)),
-        static_cast<double>(image.at(x, y, 2))
-    };
-
-    std::array<double, 3> max_diff = {{0.0, 0.0, 0.0}};
-    const std::array<int, 4> dx = {{-1, 1, 0, 0}};
-    const std::array<int, 4> dy = {{0, 0, -1, 1}};
-
-    for (int i = 0; i < 4; ++i) {
-        int nx = x + dx[i];
-        int ny = y + dy[i];
-        if (nx < 0 || ny < 0 || nx >= image.width || ny >= image.height) {
-            continue;
-        }
-        for (int c = 0; c < channels; ++c) {
-            double diff = std::abs(center[c] - static_cast<double>(image.at(nx, ny, c)));
-            max_diff[c] = std::max(max_diff[c], diff);
-        }
-    }
-
-    double grad = 0.0;
-    for (int c = 0; c < channels; ++c) {
-        grad += max_diff[c] * max_diff[c];
-    }
-    return std::sqrt(grad);
-}
-
-} // namespace
+#include <vector>
 
 ImageGraph::ImageGraph()
     : num_vertices(0), width(0), height(0) {}
 
 /**
- * @brief Constroi o grafo percorrendo cada pixel e inserindo apenas arestas "a frente"
- * (direita, baixo e diagonais inferiores) para evitar duplicacao.
+ * @brief Converte a imagem de 8 bits para ponto flutuante e constroi as arestas.
  */
 ImageGraph::ImageGraph(const Image& image, Connectivity conn)
     : num_vertices(image.width * image.height),
       width(image.width),
-      height(image.height),
-      adj(static_cast<size_t>(num_vertices)) {
+      height(image.height) {
     if (image.channels != 1 && image.channels != 3) {
         throw std::invalid_argument("ImageGraph requer 1 ou 3 canais");
     }
@@ -82,32 +24,85 @@ ImageGraph::ImageGraph(const Image& image, Connectivity conn)
         return;
     }
 
+    std::vector<float> values(static_cast<size_t>(num_vertices) * image.channels);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            for (int c = 0; c < image.channels; ++c) {
+                values[(static_cast<size_t>(y) * width + x) * image.channels + c] =
+                    static_cast<float>(image.at(x, y, c));
+            }
+        }
+    }
+    build_edges(values, image.channels, conn);
+}
+
+/**
+ * @brief Constroi o grafo diretamente a partir de intensidades em ponto flutuante.
+ */
+ImageGraph::ImageGraph(const std::vector<float>& values, int width_, int height_,
+                       int channels, Connectivity conn)
+    : num_vertices(width_ * height_),
+      width(width_),
+      height(height_) {
+    if (channels != 1 && channels != 3) {
+        throw std::invalid_argument("ImageGraph requer 1 ou 3 canais");
+    }
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    if (values.size() != static_cast<size_t>(num_vertices) * channels) {
+        throw std::invalid_argument("ImageGraph: tamanho do vetor de intensidades incompativel");
+    }
+    build_edges(values, channels, conn);
+}
+
+/**
+ * @brief Percorre cada pixel inserindo apenas arestas "a frente" (direita, baixo e
+ * diagonais inferiores) para evitar duplicacao, com peso igual a distancia de cor.
+ */
+void ImageGraph::build_edges(const std::vector<float>& values, int channels,
+                             Connectivity conn) {
     size_t expected_edges =
         static_cast<size_t>(width) * (height - 1) +
         static_cast<size_t>(height) * (width - 1);
     if (conn == Connectivity::EIGHT) {
         expected_edges += 2 * static_cast<size_t>(width - 1) * (height - 1);
     }
+    edges.clear();
     edges.reserve(expected_edges);
+
+    // Dissimilaridade: |I(p) - I(q)| (cinza) ou ||I(p) - I(q)||_2 (RGB)
+    auto weight = [&](int p, int q) {
+        const size_t bp = static_cast<size_t>(p) * channels;
+        const size_t bq = static_cast<size_t>(q) * channels;
+        double sum = 0.0;
+        for (int c = 0; c < channels; ++c) {
+            const double d = static_cast<double>(values[bp + c]) -
+                             static_cast<double>(values[bq + c]);
+            sum += d * d;
+        }
+        return std::sqrt(sum);
+    };
+
+    auto add = [&](int p, int q) {
+        edges.emplace_back(p, q, weight(p, q));
+    };
 
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
+            const int p = pixel_to_id(x, y);
             if (x + 1 < width) {
-                double w = compute_weight(image, x, y, x + 1, y);
-                add_edge(pixel_to_id(x, y), pixel_to_id(x + 1, y), w);
+                add(p, pixel_to_id(x + 1, y));
             }
             if (y + 1 < height) {
-                double w = compute_weight(image, x, y, x, y + 1);
-                add_edge(pixel_to_id(x, y), pixel_to_id(x, y + 1), w);
+                add(p, pixel_to_id(x, y + 1));
             }
-            if (conn == Connectivity::EIGHT) {
-                if (x + 1 < width && y + 1 < height) {
-                    double w = compute_weight(image, x, y, x + 1, y + 1);
-                    add_edge(pixel_to_id(x, y), pixel_to_id(x + 1, y + 1), w);
+            if (conn == Connectivity::EIGHT && y + 1 < height) {
+                if (x + 1 < width) {
+                    add(p, pixel_to_id(x + 1, y + 1));
                 }
-                if (x - 1 >= 0 && y + 1 < height) {
-                    double w = compute_weight(image, x, y, x - 1, y + 1);
-                    add_edge(pixel_to_id(x, y), pixel_to_id(x - 1, y + 1), w);
+                if (x - 1 >= 0) {
+                    add(p, pixel_to_id(x - 1, y + 1));
                 }
             }
         }
@@ -124,40 +119,8 @@ void ImageGraph::id_to_pixel(int id, int& x, int& y) const {
 }
 
 void ImageGraph::sort_edges() {
-    std::sort(edges.begin(), edges.end());
-}
-
-void ImageGraph::add_edge(int u, int v, double weight) {
-    edges.emplace_back(u, v, weight);
-    adj[u].emplace_back(v, weight);
-    adj[v].emplace_back(u, weight);
-}
-
-/**
- * @brief Calcula a dissimilaridade entre dois pixels adjacentes na mesma escala [0, 255]
- * tanto para tons de cinza quanto para imagens coloridas RGB.
- */
-double ImageGraph::compute_weight(const Image& image,
-                                  int x1, int y1,
-                                  int x2, int y2) {
-    if (image.channels == 1) {
-        double diff = std::abs(static_cast<double>(image.at(x1, y1, 0)) -
-                               static_cast<double>(image.at(x2, y2, 0)));
-        double grad = std::max(compute_gray_gradient(image, x1, y1),
-                               compute_gray_gradient(image, x2, y2));
-        return std::min(255.0, diff * 1.8 + 0.7 * grad);
-    }
-
-    double dr = static_cast<double>(image.at(x1, y1, 0)) -
-                static_cast<double>(image.at(x2, y2, 0));
-    double dg = static_cast<double>(image.at(x1, y1, 1)) -
-                static_cast<double>(image.at(x2, y2, 1));
-    double db = static_cast<double>(image.at(x1, y1, 2)) -
-                static_cast<double>(image.at(x2, y2, 2));
-    double color_dist = std::sqrt(dr * dr + dg * dg + db * db);
-    double grad = std::max(compute_rgb_gradient(image, x1, y1),
-                           compute_rgb_gradient(image, x2, y2));
-    return std::min(255.0, color_dist * 1.8 + 0.7 * grad);
+    // Ordenacao estavel: empates preservam a ordem de varredura (deterministico)
+    std::stable_sort(edges.begin(), edges.end());
 }
 
 /**
@@ -172,7 +135,7 @@ MSTResult kruskal_mst(int num_vertices, std::vector<Edge> edges) {
     }
 
     result.mst_edges.reserve(static_cast<size_t>(num_vertices - 1));
-    std::sort(edges.begin(), edges.end());
+    std::stable_sort(edges.begin(), edges.end());
     DisjointSet dsu(num_vertices);
 
     for (const Edge& edge : edges) {

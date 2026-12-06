@@ -12,50 +12,156 @@
 namespace {
 
 /**
- * @brief Aplica suavizacao gaussiana horizontal usada como pre-processamento.
+ * @brief Constroi o nucleo gaussiano 1D normalizado usado na suavizacao separavel.
  *
- * Reduz ruido de alta frequencia antes da construcao do grafo de pixels,
- * evitando fragmentacao excessiva por pequenas variacoes locais.
+ * Segue a implementacao de referencia dos autores: o suporte do filtro e
+ * truncado em 4 * sigma e os pesos sao normalizados para soma unitaria.
  */
-Image gaussian_blur(const Image& image, double sigma) {
-    if (image.channels != 1 && image.channels != 3) {
-        throw std::runtime_error("Felzenszwalb requer 1 ou 3 canais");
-    }
-    if (sigma <= 0.0) {
-        return image;
-    }
-
-    const int radius = std::max(1, static_cast<int>(std::ceil(2.0 * sigma)));
-    const int size = 2 * radius + 1;
-    std::vector<double> kernel(size);
+std::vector<float> make_gaussian_kernel(double sigma) {
+    const int radius = static_cast<int>(std::ceil(4.0 * sigma));
+    std::vector<float> kernel(static_cast<size_t>(2 * radius + 1));
     double sum = 0.0;
-    for (int i = 0; i < size; ++i) {
-        int x = i - radius;
-        double value = std::exp(-(x * x) / (2.0 * sigma * sigma));
-        kernel[i] = value;
+    for (int i = -radius; i <= radius; ++i) {
+        const double value = std::exp(-0.5 * (i / sigma) * (i / sigma));
+        kernel[static_cast<size_t>(i + radius)] = static_cast<float>(value);
         sum += value;
     }
-    for (double& value : kernel) {
-        value /= sum;
+    for (float& value : kernel) {
+        value = static_cast<float>(value / sum);
     }
+    return kernel;
+}
 
-    Image blurred(image.width, image.height, image.channels);
-    for (int y = 0; y < image.height; ++y) {
-        for (int x = 0; x < image.width; ++x) {
-            for (int c = 0; c < image.channels; ++c) {
-                double acc = 0.0;
-                for (int i = 0; i < size; ++i) {
-                    int nx = x + (i - radius);
-                    if (nx < 0 || nx >= image.width) {
-                        continue;
-                    }
-                    acc += static_cast<double>(image.at(nx, y, c)) * kernel[i];
-                }
-                blurred.set(x, y, c, static_cast<uint8_t>(std::max(0.0, std::min(255.0, acc))));
+/**
+ * @brief Aplica suavizacao gaussiana 2D separavel (horizontal e depois vertical).
+ *
+ * Conforme Felzenszwalb e Huttenlocher (2004), a imagem e suavizada com um filtro
+ * gaussiano de desvio padrao sigma (0.8 nos experimentos do artigo) antes da
+ * construcao do grafo, para remover artefatos de digitalizacao. Cada canal e
+ * filtrado independentemente e o resultado e mantido em ponto flutuante, sem
+ * re-quantizacao para 8 bits. Nas bordas, replica-se o pixel mais proximo.
+ *
+ * @return Intensidades intercaladas: out[(y * width + x) * channels + c].
+ */
+std::vector<float> gaussian_smooth(const Image& image, double sigma) {
+    const int w = image.width;
+    const int h = image.height;
+    const int nch = image.channels;
+    const size_t total = static_cast<size_t>(w) * h * nch;
+
+    std::vector<float> src(total);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            for (int c = 0; c < nch; ++c) {
+                src[(static_cast<size_t>(y) * w + x) * nch + c] =
+                    static_cast<float>(image.at(x, y, c));
             }
         }
     }
-    return blurred;
+    if (sigma <= 0.0) {
+        return src;
+    }
+
+    const std::vector<float> kernel = make_gaussian_kernel(sigma);
+    const int radius = static_cast<int>(kernel.size() / 2);
+    std::vector<float> tmp(total);
+    std::vector<float> dst(total);
+
+    // Passada horizontal
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            for (int c = 0; c < nch; ++c) {
+                double acc = 0.0;
+                for (int i = -radius; i <= radius; ++i) {
+                    const int nx = std::min(std::max(x + i, 0), w - 1);
+                    acc += kernel[static_cast<size_t>(i + radius)] *
+                           src[(static_cast<size_t>(y) * w + nx) * nch + c];
+                }
+                tmp[(static_cast<size_t>(y) * w + x) * nch + c] = static_cast<float>(acc);
+            }
+        }
+    }
+
+    // Passada vertical
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            for (int c = 0; c < nch; ++c) {
+                double acc = 0.0;
+                for (int i = -radius; i <= radius; ++i) {
+                    const int ny = std::min(std::max(y + i, 0), h - 1);
+                    acc += kernel[static_cast<size_t>(i + radius)] *
+                           tmp[(static_cast<size_t>(ny) * w + x) * nch + c];
+                }
+                dst[(static_cast<size_t>(y) * w + x) * nch + c] = static_cast<float>(acc);
+            }
+        }
+    }
+    return dst;
+}
+
+/**
+ * @brief Extrai um unico canal de um vetor de intensidades intercaladas.
+ */
+std::vector<float> extract_channel(const std::vector<float>& values,
+                                   int num_pixels, int channels, int c) {
+    std::vector<float> out(static_cast<size_t>(num_pixels));
+    for (int i = 0; i < num_pixels; ++i) {
+        out[static_cast<size_t>(i)] = values[static_cast<size_t>(i) * channels + c];
+    }
+    return out;
+}
+
+/**
+ * @brief Nucleo do algoritmo de Felzenszwalb-Huttenlocher sobre um grafo ja ordenado.
+ *
+ * Percorre as arestas em ordem nao-decrescente de peso (estilo Kruskal) e funde
+ * C1 e C2 quando w(e) <= MInt(C1, C2) = min(Int(C1) + k/|C1|, Int(C2) + k/|C2|),
+ * isto e, quando o predicado D(C1, C2) de evidencia de fronteira e falso.
+ */
+void segment_graph(const std::vector<Edge>& sorted_edges, double k, DisjointSet& dsu,
+                   int num_vertices) {
+    // Int(C) inicial: componentes unitarios possuem diferenca interna nula
+    std::vector<double> internal_diff(static_cast<size_t>(num_vertices), 0.0);
+
+    for (const Edge& edge : sorted_edges) {
+        const int cu = dsu.find(edge.u);
+        const int cv = dsu.find(edge.v);
+        if (cu == cv) {
+            continue;
+        }
+
+        const double tau_u = k / static_cast<double>(dsu.component_size(cu));
+        const double tau_v = k / static_cast<double>(dsu.component_size(cv));
+        const double m_int = std::min(internal_diff[cu] + tau_u,
+                                      internal_diff[cv] + tau_v);
+
+        if (edge.weight <= m_int) {
+            dsu.unite(cu, cv);
+            // Como as arestas estao ordenadas, w(e) e o maior peso da MST do novo componente
+            internal_diff[dsu.find(cu)] = edge.weight;
+        }
+    }
+}
+
+/**
+ * @brief Pos-processamento: funde componentes adjacentes menores que min_size,
+ * percorrendo as arestas em ordem crescente de peso (implementacao dos autores).
+ */
+void merge_small_components(const std::vector<Edge>& sorted_edges, int min_size,
+                            DisjointSet& dsu) {
+    if (min_size <= 1) {
+        return;
+    }
+    for (const Edge& edge : sorted_edges) {
+        const int ru = dsu.find(edge.u);
+        const int rv = dsu.find(edge.v);
+        if (ru == rv) {
+            continue;
+        }
+        if (dsu.component_size(ru) < min_size || dsu.component_size(rv) < min_size) {
+            dsu.unite(ru, rv);
+        }
+    }
 }
 
 /**
@@ -69,13 +175,13 @@ std::pair<std::vector<int>, int> renumber_labels(const std::vector<int>& labels)
     int next_label = 0;
 
     for (size_t i = 0; i < n; ++i) {
-        int label = labels[i];
+        const int label = labels[i];
         int seq = -1;
         if (label >= 0 && static_cast<size_t>(label) < n) {
-            seq = root_to_seq[label];
+            seq = root_to_seq[static_cast<size_t>(label)];
             if (seq < 0) {
                 seq = next_label++;
-                root_to_seq[label] = seq;
+                root_to_seq[static_cast<size_t>(label)] = seq;
             }
         }
         remapped[i] = seq;
@@ -84,52 +190,20 @@ std::pair<std::vector<int>, int> renumber_labels(const std::vector<int>& labels)
     return {std::move(remapped), next_label};
 }
 
-/**
- * @brief Constroi mapa de saliencia destacando as arestas de fronteira entre regioes distintas.
- */
-Image build_boundary_saliency(const std::vector<int>& labels,
-                              int width,
-                              int height,
-                              const std::vector<Edge>& edges) {
-    Image saliency(width, height, 1);
-    if (edges.empty()) {
-        return saliency;
-    }
-
-    double max_weight = 0.0;
-    for (const Edge& edge : edges) {
-        max_weight = std::max(max_weight, edge.weight);
-    }
-
-    std::vector<double> strengths(static_cast<size_t>(width) * height, 0.0);
-    for (const Edge& edge : edges) {
-        if (labels[edge.u] == labels[edge.v]) {
-            continue;
-        }
-        double strength = (max_weight > 0.0) ? (edge.weight / max_weight) * 255.0 : 0.0;
-        strengths[edge.u] = std::max(strengths[edge.u], strength);
-        strengths[edge.v] = std::max(strengths[edge.v], strength);
-    }
-
-    for (int i = 0; i < width * height; ++i) {
-        int value = static_cast<int>(std::round(strengths[i]));
-        value = std::max(0, std::min(255, value));
-        saliency.set(i % width, i / width, 0, static_cast<uint8_t>(value));
-    }
-    return saliency;
-}
-
 } // namespace
 
 /**
  * @brief Executa o algoritmo de segmentacao baseado em grafos de Felzenszwalb-Huttenlocher.
  *
- * Etapas:
- * 1. Suavizacao gaussiana opcional (sigma).
- * 2. Construcao do grafo de pixels e ordenacao das arestas por peso crescente.
- * 3. Fusao gulosa estilo Kruskal: une C1 e C2 se peso(e) <= min(Int(C1) + k/|C1|, Int(C2) + k/|C2|).
- * 4. Pos-processamento: funde componentes adjacentes com tamanho < min_size.
- * 5. Renumeracao sequencial, mapa de saliencia de fronteiras e colorizacao.
+ * Etapas (Secao 4 do artigo, grafos em grade):
+ * 1. Suavizacao gaussiana 2D (sigma) de cada canal.
+ * 2. Construcao do grafo em grade com w(p, q) = |I(p) - I(q)| e ordenacao das arestas.
+ * 3. Fusao gulosa estilo Kruskal pelo predicado D(C1, C2).
+ * 4. Imagens coloridas: o algoritmo e executado uma vez para cada plano de cor
+ *    (R, G e B) e as tres particoes sao intersectadas -- dois pixels vizinhos
+ *    ficam na mesma regiao somente se estiverem juntos nas tres segmentacoes.
+ * 5. Pos-processamento: fusao de componentes com tamanho < min_size.
+ * 6. Renumeracao sequencial e colorizacao.
  */
 SegmentationResult felzenszwalb_segment(const Image& image,
                                          const FelzenszwalbParams& params) {
@@ -141,76 +215,82 @@ SegmentationResult felzenszwalb_segment(const Image& image,
     if (image.channels != 1 && image.channels != 3) {
         throw std::runtime_error("Felzenszwalb requer 1 ou 3 canais");
     }
-
-    // 1. Pre-processamento e construcao do grafo ordenado
-    Image preprocessed = gaussian_blur(image, params.sigma);
-    Connectivity conn = (params.connectivity == 4)
-                            ? Connectivity::FOUR
-                            : Connectivity::EIGHT;
-    ImageGraph graph(preprocessed, conn);
-    graph.sort_edges();
-
-    // 2. Particionamento guloso por diferenca interna adaptativa
-    DisjointSet dsu(graph.num_vertices);
-    std::vector<double> internal_diff(graph.num_vertices, 0.0);
-
-    for (const Edge& edge : graph.edges) {
-        int cu = dsu.find(edge.u);
-        int cv = dsu.find(edge.v);
-        if (cu == cv) {
-            continue;
-        }
-
-        double tau_u = params.k / static_cast<double>(dsu.component_size(cu));
-        double tau_v = params.k / static_cast<double>(dsu.component_size(cv));
-        double threshold = std::min(internal_diff[cu] + tau_u,
-                                    internal_diff[cv] + tau_v);
-
-        if (edge.weight <= threshold) {
-            dsu.unite(cu, cv);
-            int root = dsu.find(cu);
-            // Como as arestas estao ordenadas, edge.weight e o maior peso da MST interna
-            internal_diff[root] = edge.weight;
-        }
+    if (params.k < 0.0) {
+        throw std::invalid_argument("Felzenszwalb: k nao pode ser negativo");
     }
 
-    // 3. Pos-processamento: elimina componentes menores que min_size
-    for (const Edge& edge : graph.edges) {
-        int ru = dsu.find(edge.u);
-        int rv = dsu.find(edge.v);
-        if (ru == rv) {
-            continue;
+    const int width = image.width;
+    const int height = image.height;
+    const int num_pixels = width * height;
+    const Connectivity conn = (params.connectivity == 4)
+                                  ? Connectivity::FOUR
+                                  : Connectivity::EIGHT;
+
+    // 1. Pre-processamento: suavizacao gaussiana 2D em ponto flutuante
+    const std::vector<float> smoothed = gaussian_smooth(image, params.sigma);
+
+    DisjointSet final_dsu(num_pixels);
+    std::vector<Edge> postprocess_edges;
+
+    if (image.channels == 1) {
+        // 2-3. Grafo em grade com w = |I(p) - I(q)| e fusao gulosa adaptativa
+        ImageGraph graph(smoothed, width, height, 1, conn);
+        graph.sort_edges();
+        segment_graph(graph.edges, params.k, final_dsu, num_pixels);
+        postprocess_edges = std::move(graph.edges);
+    } else {
+        // 4. Uma segmentacao independente por plano de cor (R, G, B)
+        std::vector<std::vector<int>> channel_labels(3);
+        std::vector<Edge> grid_edges;
+        for (int c = 0; c < 3; ++c) {
+            ImageGraph graph(extract_channel(smoothed, num_pixels, 3, c),
+                             width, height, 1, conn);
+            graph.sort_edges();
+            DisjointSet dsu(num_pixels);
+            segment_graph(graph.edges, params.k, dsu, num_pixels);
+
+            channel_labels[c].resize(static_cast<size_t>(num_pixels));
+            for (int i = 0; i < num_pixels; ++i) {
+                channel_labels[c][static_cast<size_t>(i)] = dsu.find(i);
+            }
+            if (c == 0) {
+                grid_edges = std::move(graph.edges);
+            }
         }
-        if (dsu.component_size(ru) < params.min_size ||
-            dsu.component_size(rv) < params.min_size) {
-            dsu.unite(ru, rv);
+
+        // Intersecao: vizinhos unidos apenas se estiverem juntos nos tres planos
+        for (const Edge& edge : grid_edges) {
+            const size_t u = static_cast<size_t>(edge.u);
+            const size_t v = static_cast<size_t>(edge.v);
+            if (channel_labels[0][u] == channel_labels[0][v] &&
+                channel_labels[1][u] == channel_labels[1][v] &&
+                channel_labels[2][u] == channel_labels[2][v]) {
+                final_dsu.unite(edge.u, edge.v);
+            }
         }
+
+        // Pos-processamento ordenado pela distancia de cor Euclidiana entre vizinhos
+        ImageGraph color_graph(smoothed, width, height, 3, conn);
+        color_graph.sort_edges();
+        postprocess_edges = std::move(color_graph.edges);
     }
 
-    // 4. Extracao, compactacao dos rotulos e geracao das imagens de saida
-    std::vector<int> labels(graph.num_vertices);
-    for (int i = 0; i < graph.num_vertices; ++i) {
-        labels[i] = dsu.find(i);
-    }
+    // 5. Pos-processamento: elimina componentes menores que min_size
+    merge_small_components(postprocess_edges, params.min_size, final_dsu);
 
+    // 6. Extracao, compactacao dos rotulos e geracao da imagem de saida
+    std::vector<int> labels(static_cast<size_t>(num_pixels));
+    for (int i = 0; i < num_pixels; ++i) {
+        labels[static_cast<size_t>(i)] = final_dsu.find(i);
+    }
     auto [remapped_labels, num_segments] = renumber_labels(labels);
     labels = std::move(remapped_labels);
 
     SegmentationResult result;
     result.num_segments = (num_segments == 0) ? 1 : num_segments;
-
-    if (params.compute_saliency) {
-        result.saliency_image = build_boundary_saliency(
-            labels, image.width, image.height, graph.edges);
-    }
-
-    result.segmentation_image =
-        colorize_segmentation(labels, image.width, image.height);
+    result.segmentation_image = colorize_segmentation(labels, width, height);
 
     auto t_end = std::chrono::high_resolution_clock::now();
-    result.elapsed_ms = std::chrono::duration<double, std::milli>(
-                            t_end - t_start)
-                            .count();
-
+    result.elapsed_ms = std::chrono::duration<double, std::milli>(t_end - t_start).count();
     return result;
 }
