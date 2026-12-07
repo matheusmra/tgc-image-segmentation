@@ -1,5 +1,7 @@
 #include "image/MorphologicalGradient.hpp"
 
+#include <algorithm>
+#include <functional>
 #include <cstdint>
 #include <queue>
 #include <stdexcept>
@@ -57,6 +59,78 @@ Image compute_gradient(const Image& image) {
     }
 
     return grad;
+}
+
+/**
+ * @brief Reconstrucao superior via IFT (Algoritmo 2 com f_peak e h(t) = I(t) + h).
+ *
+ * Todos os pixels entram na fila com custo do caminho trivial h(t). Cada pixel
+ * extraido s oferece aos vizinhos t o custo max(C(s), I(t)); o handicap de t so
+ * e vencido quando existe um caminho cujo pico e menor que I(t) + h, ou seja,
+ * quando t pertence a uma bacia rasa (profundidade <= h) que e entao inundada.
+ */
+Image superior_reconstruction(const Image& image, int h, int connectivity) {
+    if (image.channels != 1) {
+        throw std::runtime_error("superior_reconstruction requer 1 canal");
+    }
+    if (connectivity != 4 && connectivity != 8) {
+        throw std::invalid_argument("superior_reconstruction: connectivity deve ser 4 ou 8");
+    }
+    if (h < 0) {
+        throw std::invalid_argument("superior_reconstruction: h nao pode ser negativo");
+    }
+    if (h == 0) {
+        return image;
+    }
+
+    static constexpr int dxs[8] = {1, -1, 0, 0, 1, -1, 1, -1};
+    static constexpr int dys[8] = {0, 0, 1, -1, 1, 1, -1, -1};
+
+    const int w = image.width;
+    const int ht = image.height;
+    const int n = w * ht;
+
+    std::vector<int> cost(static_cast<size_t>(n));
+    std::vector<char> done(static_cast<size_t>(n), 0);
+
+    using Entry = std::pair<int, int>; // (custo, pixel)
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> pq;
+
+    for (int i = 0; i < n; ++i) {
+        cost[i] = static_cast<int>(image.pixels[static_cast<size_t>(i)]) + h;
+        pq.push({cost[i], i});
+    }
+
+    while (!pq.empty()) {
+        const Entry top = pq.top();
+        pq.pop();
+        const int s = top.second;
+        if (done[s]) continue;
+        done[s] = 1;
+
+        const int sx = s % w;
+        const int sy = s / w;
+        for (int k = 0; k < connectivity; ++k) {
+            const int nx = sx + dxs[k];
+            const int ny = sy + dys[k];
+            if (nx < 0 || nx >= w || ny < 0 || ny >= ht) continue;
+
+            const int t = ny * w + nx;
+            if (done[t] || cost[t] <= cost[s]) continue;
+
+            const int offered = std::max(cost[s], static_cast<int>(image.pixels[static_cast<size_t>(t)]));
+            if (offered < cost[t]) {
+                cost[t] = offered;
+                pq.push({offered, t});
+            }
+        }
+    }
+
+    Image out(w, ht, 1);
+    for (int i = 0; i < n; ++i) {
+        out.pixels[static_cast<size_t>(i)] = clamp255(cost[i]);
+    }
+    return out;
 }
 
 /**

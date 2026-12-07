@@ -4,7 +4,7 @@ Implementacao em C++17 de tres metodologias de segmentacao de imagens baseadas e
 
 1. **Felzenszwalb & Huttenlocher (2004)**: particionamento guloso via MST e criterio adaptativo de heterogeneidade interna (`k`, `min_size`, `sigma`).
 2. **Cousty et al. (2018)**: segmentacao hierarquica via MST, zonas quase-planas (Binary Partition Tree), corte em nivel `lambda` ou por numero exato de regioes `K`, e mapa de saliencia via LCA com Binary Lifting.
-3. **Falcao, Stolfi & Lotufo (2004)**: Transformada Imagem-Floresta (IFT) por caminho minimo sobre o gradiente morfologico da imagem.
+3. **Falcao, Stolfi & Lotufo (2004)**: Transformada Imagem-Floresta (IFT) por caminho minimo sobre o gradiente morfologico da imagem, previamente simplificado por reconstrucao morfologica superior (`--ift-h`), cujos minimos regionais viram as sementes.
 
 ## Estrutura do Projeto
 
@@ -62,7 +62,7 @@ ou diretamente `./build/segmentador`. Os arquivos gerados sao salvos na pasta `o
 ./build/segmentador --image data/objects_rgb.png --method felzenszwalb --param 300 --sigma 0.8 --min-size 150 --conn 8 --prefix obj_fz
 ./build/segmentador --image data/objects_rgb.png --method cousty --param 6 --conn 8 --prefix obj_cousty
 ./build/segmentador --image data/objects_rgb.png --method cousty --segments 12 --conn 8 --prefix obj_k12
-./build/segmentador --image data/cat_rgb.png --method ift --min-region 5 --conn 4 --gray --prefix cat_ift_gray
+./build/segmentador --image data/cat_rgb.png --method ift --min-region 5 --ift-h 10 --conn 4 --gray --prefix cat_ift_gray
 ```
 
 ### Limpeza

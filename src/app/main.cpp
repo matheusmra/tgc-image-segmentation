@@ -48,6 +48,7 @@ struct AppConfig {
     int fz_min_size = 50;
     double fz_sigma = 0.8;
     int ift_min_region = 5;
+    int ift_reconstruction_h = 10;
     std::string output_prefix = "resultado";
     std::string out_dir = "output";
 };
@@ -205,6 +206,7 @@ SegmentationResult dispatch_method(const Image& image,
             p.connectivity = cfg.connectivity;
             p.auto_seeds = true;
             p.min_region_size = cfg.ift_min_region;
+            p.reconstruction_h = cfg.ift_reconstruction_h;
             return ift_segment(image, p);
         }
     }
@@ -468,6 +470,7 @@ void print_usage(const char* prog) {
               << "  --min-size <N>             Componente minimo no Felzenszwalb (padrao: 50)\n"
               << "  --sigma <S>                Suavizacao gaussiana no Felzenszwalb (padrao: 0.8)\n"
               << "  --min-region <N>           Area minima dos marcadores da IFT (padrao: 5)\n"
+              << "  --ift-h <H>                Altura da reconstrucao superior do gradiente na IFT (padrao: 10; 0 desativa)\n"              
               << "  --no-saliency              Desabilita o mapa de saliencia (Cousty)\n"
               << "  --prefix <nome>            Prefixo dos arquivos gerados (padrao: resultado)\n"
               << "  --out-dir <pasta>          Diretorio de saida (padrao: output)\n"
@@ -547,6 +550,11 @@ void parse_cli_args(int argc, char* argv[], AppConfig& cfg, bool& show_help) {
             cfg.ift_min_region = std::stoi(next_val(arg));
             if (cfg.ift_min_region < 1) {
                 throw std::invalid_argument("--min-region deve ser >= 1");
+            }
+        } else if (arg == "--ift-h") {
+            cfg.ift_reconstruction_h = std::stoi(next_val(arg));
+            if (cfg.ift_reconstruction_h < 0) {
+                throw std::invalid_argument("--ift-h nao pode ser negativo");
             }
         } else if (arg == "--no-saliency") {
             saliency_disabled = true;

@@ -167,13 +167,18 @@ void validate_ift_inputs(const Image& image, int connectivity) {
 } // namespace
 
 /**
- * @brief Executa a IFT calculando gradiente e marcadores automaticos uma unica vez.
+ * @brief Seguindo os passos descritos no artigo executa a IFT: gradiente -> reconstrucao superior -> marcadores -> propagacao.
  */
 SegmentationResult ift_segment(const Image& image, const IFTParams& params) {
     auto t_start = std::chrono::high_resolution_clock::now();
     validate_ift_inputs(image, params.connectivity);
 
-    Image gradient = compute_gradient(image);
+    // Reconstrucao superior: cada bacia rasa vira um unico plato, fazendo com que 
+    // os minimos regionais restantes (sementes) correspondem a regioes relevantes
+
+    Image gradient = superior_reconstruction(compute_gradient(image),
+        params.reconstruction_h,
+        params.connectivity);
     if (!params.auto_seeds) {
         return run_ift_with_gradient(gradient, {}, params.connectivity, t_start);
     }

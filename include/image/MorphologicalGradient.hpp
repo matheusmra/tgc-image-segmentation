@@ -33,6 +33,23 @@ struct MarkerParams {
  * @throws std::runtime_error Se a imagem nao tiver 1 ou 3 canais.
  */
 Image compute_gradient(const Image& image);
+/**
+ * @brief Reconstrucao morfologica superior (fechamento por reconstrucao / h-minima).
+ *
+ * Implementada pela propria IFT, como na Secao 6.2 de Falcao et al. (2004):
+ * custo f_peak com handicap h(t) = I(t) + h > I(t) para todo pixel. O mapa de
+ * custos resultante C(t) e a reconstrucao superior de I, que preenche toda bacia
+ * com profundidade menor ou igual a h, eliminando os minimos regionais
+ * irrelevantes (ruido/textura) que causariam supersegmentacao.
+ *
+ * @param image Imagem de 1 canal (tipicamente o gradiente).
+ * @param h Altura dos handicaps (h >= 0); h = 0 retorna a imagem inalterada.
+ * @param connectivity Adjacencia (4 ou 8).
+ * @return Imagem de 1 canal reconstruida, com C(t) >= I(t).
+ * @throws std::runtime_error Se a imagem nao tiver 1 canal.
+ * @throws std::invalid_argument Se connectivity nao for 4 nem 8 ou h < 0.
+ */
+Image superior_reconstruction(const Image& image, int h, int connectivity = 8);
 
 /**
  * @brief Extrai todos os minimos regionais de um mapa de gradiente.
