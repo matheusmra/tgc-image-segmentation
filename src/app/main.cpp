@@ -222,10 +222,13 @@ SegmentationResult execute_and_save(const Image& image,
     SegmentationResult res = dispatch_method(image, cfg, scale_val);
 
     save_image(seg_path, res.segmentation_image);
+    // std::defaultfloat nao desfaz std::setprecision: guarda a precisao original
+    const std::streamsize prev_precision = std::cout.precision();
     std::cout << "  -> Particao salva:   " << seg_path
               << " (" << res.num_segments << " regioes, "
               << std::fixed << std::setprecision(2) << res.elapsed_ms
               << " ms)" << std::defaultfloat << std::endl;
+    std::cout.precision(prev_precision);
 
     if (cfg.compute_saliency && !sal_path.empty() &&
         res.saliency_image.width > 0 && res.saliency_image.height > 0 &&
@@ -619,10 +622,12 @@ int run_pipeline(const Image& image, const AppConfig& cfg) {
             SegmentationResult res =
                 execute_and_save(image, cfg, val, seg_path, sal_path);
 
+            const std::streamsize prev_precision = std::cout.precision();
             std::cout << std::left << std::setw(10) << val
                       << std::setw(12) << res.num_segments
                       << std::setw(12) << std::fixed << std::setprecision(2) << res.elapsed_ms
                       << seg_path << std::defaultfloat << "\n";
+            std::cout.precision(prev_precision);
         }
         return 0;
     }

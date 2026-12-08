@@ -86,12 +86,15 @@ SegmentationResult cousty_segment(const Image& image,
                             .count();
 
     if (params.verbose) {
+        // std::defaultfloat nao desfaz std::setprecision: guarda a precisao original
+        const std::streamsize prev_precision = std::cout.precision();
         const size_t edge_cnt =
             (graph.num_vertices > 0) ? static_cast<size_t>(graph.num_vertices - 1) : 0;
         const double avg_w = (edge_cnt > 0) ? (sum_mst_weight / edge_cnt) : 0.0;
         std::cout << "  [Cousty] MST (min=" << std::fixed << std::setprecision(2)
                   << min_mst_weight << ", max=" << max_mst_weight
                   << ", media=" << avg_w << std::defaultfloat << ")\n";
+        std::cout.precision(prev_precision);
         std::cout << "  [Cousty] Dimensoes: " << image.width << "x" << image.height
                   << " (" << image.channels << " ch) | Vizinhanca: " << params.connectivity
                   << " | ";
@@ -103,6 +106,7 @@ SegmentationResult cousty_segment(const Image& image,
         std::cout << " | Regioes: " << result.num_segments
                   << " | Tempo: " << std::fixed << std::setprecision(2)
                   << result.elapsed_ms << " ms" << std::defaultfloat << std::endl;
+        std::cout.precision(prev_precision);
     }
 
     return result;
